@@ -1327,12 +1327,13 @@ describe('Crumb', () => {
             cookie: 'crumb=' + cookie[1] + '; crumb=' + cookie[1] // multiple cookies
         };
 
-        await server.inject({
+        const res2 = await server.inject({
             method: 'POST',
             url: '/2',
             payload: '{ "key": "value", "crumb": "' + cookie[1] + '" }',
             headers
         });
+        expect(res2.statusCode).to.equal(403);
         expect(logFound).to.exist();
     });
 
@@ -1405,12 +1406,13 @@ describe('Crumb', () => {
             'X-CSRF-Token': cookie[1]
         };
 
-        await server.inject({
+        const res2 = await server.inject({
             method: 'POST',
             url: '/2',
             payload: '{ "stuff": true }',
             headers
         });
+        expect(res2.statusCode).to.equal(403);
         expect(logFound).to.exist();
     });
 
@@ -1448,6 +1450,98 @@ describe('Crumb', () => {
         const header = res.headers['set-cookie'];
 
         expect(header).to.exist();
+        expect(res.statusCode).to.equal(200);
+    });
+
+    it('rejects duplicate crumb cookies whatever their order', async () => {
+
+        const server = Hapi.server();
+        await server.register({ plugin: Crumb });
+        server.route({ method: 'POST', path: '/1', handler: () => 'ok' });
+
+        for (const cookie of ['crumb=planted; crumb=legit', 'crumb=legit; crumb=planted']) {
+            for (const crumb of ['planted', 'legit']) {
+                const res = await server.inject({ method: 'POST', url: '/1', headers: { cookie }, payload: { crumb } });
+                expect(res.statusCode).to.equal(403);
+            }
+        }
+
+        const res = await server.inject({ method: 'POST', url: '/1', headers: { cookie: 'crumb=legit' }, payload: { crumb: 'legit' } });
+        expect(res.statusCode).to.equal(200);
+    });
+
+    it('rejects duplicate crumb cookies whatever their order in restful mode', async () => {
+
+        const server = Hapi.server();
+        await server.register({ plugin: Crumb, options: { restful: true } });
+        server.route({ method: 'POST', path: '/1', handler: () => 'ok' });
+
+        for (const cookie of ['crumb=planted; crumb=legit', 'crumb=legit; crumb=planted']) {
+            for (const crumb of ['planted', 'legit']) {
+                const res = await server.inject({ method: 'POST', url: '/1', headers: { cookie, 'x-csrf-token': crumb } });
+                expect(res.statusCode).to.equal(403);
+            }
+        }
+
+        const res = await server.inject({ method: 'POST', url: '/1', headers: { cookie: 'crumb=legit', 'x-csrf-token': 'legit' } });
+        expect(res.statusCode).to.equal(200);
+    });
+
+    it('uses the first duplicate crumb cookie when allowDuplicates is true', async () => {
+
+        const server = Hapi.server();
+        await server.register({ plugin: Crumb, options: { allowDuplicates: true } });
+        server.route({ method: 'POST', path: '/1', options: { log: { collect: true } }, handler: () => 'ok' });
+
+        const headers = { cookie: 'crumb=first; crumb=second' };
+
+        let res = await server.inject({ method: 'POST', url: '/1', headers, payload: { crumb: 'first' } });
+        expect(res.statusCode).to.equal(200);
+        expect(res.request.logs.some((log) => log.data === 'multiple cookies found')).to.be.true();
+
+        res = await server.inject({ method: 'POST', url: '/1', headers, payload: { crumb: 'second' } });
+        expect(res.statusCode).to.equal(403);
+    });
+
+    it('rejects an empty first duplicate crumb cookie when allowDuplicates is true', async () => {
+
+        // statehood folds a leading empty value into the next one, only an encoding can decode a non-empty value to ''
+
+        const server = Hapi.server();
+        await server.register({ plugin: Crumb, options: { allowDuplicates: true, cookieOptions: { path: '/', encoding: 'base64json' } } });
+        server.route({ method: 'POST', path: '/1', handler: () => 'ok' });
+
+        const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
+        const res = await server.inject({ method: 'POST', url: '/1', headers: { cookie: `crumb=${encode('')}; crumb=${encode('second')}` }, payload: { crumb: '' } });
+        expect(res.statusCode).to.equal(403);
+    });
+
+    it('rejects a payload without crumb when autoGenerate is false and no crumb cookie is sent', async () => {
+
+        const server = Hapi.server();
+        await server.register({ plugin: Crumb, options: { autoGenerate: false } });
+        server.route({ method: 'POST', path: '/1', handler: () => 'ok' });
+
+        let res = await server.inject({ method: 'POST', url: '/1', payload: { amount: '1000' } });
+        expect(res.statusCode).to.equal(403);
+
+        res = await server.inject({ method: 'POST', url: '/1', headers: { cookie: 'crumb=' }, payload: { amount: '1000', crumb: '' } });
+        expect(res.statusCode).to.equal(403);
+
+        res = await server.inject({ method: 'POST', url: '/1', headers: { cookie: 'crumb=legit' }, payload: { amount: '1000', crumb: 'legit' } });
+        expect(res.statusCode).to.equal(200);
+    });
+
+    it('rejects a payload without crumb from an origin outside the cors allowlist', async () => {
+
+        const server = Hapi.server();
+        await server.register({ plugin: Crumb });
+        server.route({ method: 'POST', path: '/1', options: { cors: { origin: ['http://127.0.0.1'] } }, handler: () => 'ok' });
+
+        let res = await server.inject({ method: 'POST', url: '/1', headers: { origin: 'http://badsite.com', cookie: 'crumb=legit' }, payload: { amount: '1000' } });
+        expect(res.statusCode).to.equal(403);
+
+        res = await server.inject({ method: 'POST', url: '/1', headers: { origin: 'http://127.0.0.1', cookie: 'crumb=legit' }, payload: { amount: '1000', crumb: 'legit' } });
         expect(res.statusCode).to.equal(200);
     });
 });

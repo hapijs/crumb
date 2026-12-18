@@ -53,16 +53,17 @@ The following options are available when registering the plugin.
 
 ### Registration options
 
-  * `key` - the name of the cookie to store the csrf crumb into. Defaults to `crumb`.
+  * `key` - the name of the cookie to store the csrf crumb into. Defaults to `crumb`. The crumb isn't tied to a session, so a host sharing the parent domain (e.g. a compromised sibling subdomain) can plant its own crumb cookie, setting `SameSite` or signing the cookie doesn't prevent it. When the server is only reached over https, prefer a `'__Host-crumb'` key, browsers then only accept the cookie when this exact host sets it without a `Domain`, see [cookie prefixes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes). It requires keeping `isSecure`, `path: '/'` and no `domain` in `cookieOptions`, otherwise browsers drop the cookie and every validation fails. The key is also the default payload and view context key, set the route `key` on each route that renders or receives the crumb to keep using `crumb` there, note that a route configuration enables crumb generation on that route even when `autoGenerate` is `false`.
   * `size` - the length of the crumb to generate. Defaults to `43`, which is 256 bits, see [cryptile](https://hapi.dev/module/cryptiles) for more information.
   * `autoGenerate` - whether to automatically generate a new crumb for requests. Defaults to `true`.
   * `addToViewContext` - whether to automatically add the crumb to view contexts as the given key. Defaults to `true`.
-  * `cookieOptions` - storage options for the cookie containing the crumb, see the [server.state()](https://hapi.dev/api#server.state()) documentation of hapi for more information. Default to `cookieOptions.path=/` . **Note that the cookie is not set as secure by default.  It should be set as 'secure:true' for production use.**
+  * `cookieOptions` - storage options for the cookie containing the crumb, see the [server.state()](https://hapi.dev/api#server.state()) documentation of hapi for more information. Defaults to `cookieOptions.path=/`, the rest comes from the server's `state` settings, which default to e.g. `isSecure: true`, `isHttpOnly: true` and `isSameSite: 'Strict'`.
   * `headerName` - specify the name of the custom CSRF header. Defaults to `X-CSRF-Token`.
   * `restful` - RESTful mode that validates crumb tokens from *"X-CSRF-Token"* request header for **POST**, **PUT**, **PATCH** and **DELETE** server routes. Disables payload/query crumb validation. Defaults to `false`.
   * `skip` - a function with the signature of `function (request, h) {}`, which when provided, is called for every request. If the provided function returns true, validation and generation of crumb is skipped. Defaults to `false`.
   * `enforce` - defaults to true, using enforce with false will set the CSRF header cookie but won't execute the validation
   * `logUnauthorized` - whether to add to the request log with tag 'crumb' and data 'validation failed' (defaults to false)
+  * `allowDuplicates` - whether to validate against the first crumb cookie when the request carries several cookies named after `key`, rather than rejecting the request. The order of duplicates is decided by the browser, and a cookie planted from a sibling subdomain can come first, so enabling it lets such a cookie bypass the CSRF protection. It only helps clients reading the cookie themselves, the view context and `generate()` still get all the values. Defaults to `false`.
   
 ### Routes configuration
 
